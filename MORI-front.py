@@ -115,6 +115,7 @@ try:
     inv_df = load_inventory()
 except Exception:
     st.error("⚠️ 系統連線異常，請稍後再試或聯繫客服。")
+    st.exception(e)
     st.stop()
 
 col_shop, col_cart = st.columns([2.2, 1])
