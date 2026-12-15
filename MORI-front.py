@@ -1,244 +1,252 @@
-from datetime import datetime
-import pandas as pd
+import html
+from datetime import date
 import streamlit as st
-import gspread
-from google.oauth2.service_account import Credentials
 
-# --- 1. 基本設定 ---
-st.set_page_config(page_title="MORI 飾物所｜線上選購", page_icon="💍", layout="wide")
+import mori_store as ms   # ✨ 與後台共用的資料層（要跟這個檔案一起放上 GitHub）
 
+st.set_page_config(page_title="MORI 飾物所", page_icon="🌲", layout="wide")
 st.markdown("""
-    <style>
-    .stApp { background-color: #FAF6F0; color: #3E3A39; }
-    .stButton>button { background-color: #8D6E63; color: white; border-radius: 6px; border: none; font-weight: bold; }
-    .stButton>button:hover { background-color: #6D4C41; color: white; }
-    </style>
+<style>
+.promo-bar { background: linear-gradient(90deg,#795548,#A1887F); color:#fff; border-radius:12px;
+             padding:10px 16px; margin:-6px 0 14px 0; font-weight:600; line-height:1.9; }
+.promo-chip { display:inline-block; margin-right:18px; }
+</style>
 """, unsafe_allow_html=True)
 
-DEFAULT_SHIP_LOC = "總倉庫"
-LOCATIONS = ["總倉庫", "蝦皮", "賣貨便"]
+ss = st.session_state
+ss.setdefault("cart", {})          # {商品代號: 數量}
+ss.setdefault("member", None)      # 登入中的會員資料 (dict)
+ss.setdefault("coupon_code", "")   # 已套用的折扣碼
+ss.setdefault("flash", None)       # 下單成功等一次性訊息
 
-# --- 2. Google Sheets 連線與讀寫工具 ---
-@st.cache_resource
-def get_gsheet_client():
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive"
-    ]
-    creds_dict = dict(st.secrets["gcp_service_account"])
-    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-    return gspread.authorize(creds)
+ms.init_storage()
+inv_df = ms.load_inventory()
+member_id = ss.member["會員帳號"] if ss.member else ""
 
-def get_spreadsheet():
-    client = get_gsheet_client()
-    sheet_url = st.secrets["sheet_url"]
-    return client.open_by_url(sheet_url)
+# ---------------- 標題 + 行銷方案橫幅（功能 2） ----------------
+st.title("🛍️ MORI 飾物所")
+promo_lines = ms.promo_banner_lines()
+if promo_lines:
+    chips = "".join(f"<span class='promo-chip'>🎉 {html.escape(t)}</span>" for t in promo_lines)
+    st.markdown(f"<div class='promo-bar'>{chips}</div>", unsafe_allow_html=True)
 
-def load_inventory() -> pd.DataFrame:
-    sh = get_spreadsheet()
-    ws = sh.worksheet("inventory")
-    records = ws.get_all_records()
-    if not records:
-        return pd.DataFrame()
-    df = pd.DataFrame(records)
-    for loc in LOCATIONS:
-        if loc not in df.columns:
-            df[loc] = 0
-        df[loc] = pd.to_numeric(df[loc], errors="coerce").fillna(0).astype(int)
-    df["售價"] = pd.to_numeric(df.get("售價", 0), errors="coerce").fillna(0)
-    if "類別" not in df.columns:
-        df["類別"] = "其他"
-    if "上架狀態" not in df.columns:
-        df["上架狀態"] = "上架"
-    df["庫存總計"] = df[LOCATIONS].sum(axis=1)
-    return df
+if ss.flash:
+    st.success(ss.flash)
+    ss.flash = None
 
-def deduct_inventory_and_log(cart_items: dict, ship_loc: str, order_id: str, cust_name: str):
-    sh = get_spreadsheet()
-    ws_inv = sh.worksheet("inventory")
-    ws_log = sh.worksheet("history_log")
-
-    records = ws_inv.get_all_records()
-    df = pd.DataFrame(records)
-
-    for sku, qty in cart_items.items():
-        matched = df[(df["商品代號"].astype(str) == sku) & (df["上架狀態"] == "上架")]
-        if matched.empty or int(matched.iloc[0][ship_loc]) < qty:
-            return False, f"抱歉，商品「{sku}」目前庫存不足或已下架，請調整數量後再試。"
-
-    headers = ws_inv.row_values(1)
-    loc_col_idx = headers.index(ship_loc) + 1
-    total_col_idx = headers.index("庫存總計") + 1 if "庫存總計" in headers else None
-
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    log_rows = []
-
-    for sku, qty in cart_items.items():
-        row_idx_in_df = df[df["商品代號"].astype(str) == sku].index[0]
-        sheet_row_num = int(row_idx_in_df) + 2
-
-        new_loc_qty = int(df.at[row_idx_in_df, ship_loc]) - int(qty)
-        ws_inv.update_cell(sheet_row_num, loc_col_idx, new_loc_qty)
-
-        if total_col_idx:
-            df.at[row_idx_in_df, ship_loc] = new_loc_qty
-            new_total = sum(int(df.at[row_idx_in_df, l]) for l in LOCATIONS if l in df.columns)
-            ws_inv.update_cell(sheet_row_num, total_col_idx, new_total)
-
-        log_rows.append([now_str, sku, "出貨", int(qty), f"{ship_loc} 出貨", f"官網訂單 {order_id}（{cust_name}）"])
-
-    if log_rows:
-        ws_log.append_rows(log_rows)
-
-    return True, "OK"
-
-def append_order(order_record: list) -> None:
-    sh = get_spreadsheet()
-    ws_orders = sh.worksheet("orders")
-    ws_orders.append_row(order_record)
-
-def create_payment_session(order_id: str, amount: float, payment_method: str) -> dict:
-    if payment_method == "ATM 轉帳 / 網銀匯款":
-        return {"status": "待匯款", "pay_info": "匯款帳號：(822) 1234-5678-9012"}
-    elif payment_method == "超商代碼繳費（預留金流）":
-        return {"status": "待繳費", "pay_info": f"繳費代碼：MORI{order_id[-6:]}"}
-    return {"status": "貨到付款 / 待確認", "pay_info": "依物流取貨付款"}
-
-# --- 3. 前台畫面與購物車邏輯 ---
-st.title("💍 MORI 飾物所")
-st.caption("簡約・日常・質感選物｜全館現貨供應中")
-
-if "cart" not in st.session_state:
-    st.session_state.cart = {}
-
-try:
-    inv_df = load_inventory()
-except Exception:
-    st.error("⚠️ 系統連線異常，請稍後再試或聯繫客服。")
-    st.exception(e)
-    st.stop()
-
-col_shop, col_cart = st.columns([2.2, 1])
-
-with col_shop:
-    f_col1, f_col2 = st.columns([1, 2])
-    categories = ["全部"] + sorted(inv_df["類別"].dropna().astype(str).unique().tolist()) if not inv_df.empty else ["全部"]
-    selected_cat = f_col1.selectbox("商品分類", categories)
-    keyword = f_col2.text_input("搜尋商品", placeholder="輸入商品名稱或關鍵字...")
-
-    if inv_df.empty:
-        st.info("目前尚未有上架商品，敬請期待！")
+# ---------------- 側邊欄：會員登入 / 註冊（功能 3） ----------------
+with st.sidebar:
+    st.subheader("👤 MORI 會員")
+    if ss.member:
+        st.success(f"歡迎回來，{ss.member['姓名']}！")
+        st.caption(f"會員等級：{ss.member['會員等級']}")
+        if st.button("登出", width="stretch"):
+            ss.member = None
+            ss.coupon_code = ""
+            st.rerun()
     else:
+        tab_login, tab_reg = st.tabs(["登入", "註冊"])
+        with tab_login:
+            with st.form("login_form"):
+                ident = st.text_input("手機號碼或 Email")
+                pw = st.text_input("密碼", type="password")
+                if st.form_submit_button("登入", width="stretch"):
+                    ok, res = ms.login_member(ident, pw)
+                    if ok:
+                        ss.member = res
+                        ss.flash = f"登入成功，歡迎 {res['姓名']}！"
+                        st.rerun()
+                    else:
+                        st.error(res)
+            st.caption("忘記密碼請私訊 MORI 客服協助重設。")
+        with tab_reg:
+            with st.form("register_form"):
+                r_phone = st.text_input("手機號碼 *（登入帳號）", placeholder="0912345678")
+                r_name = st.text_input("姓名 *")
+                r_email = st.text_input("Email（選填，可用來登入）")
+                r_pw = st.text_input("密碼 *（至少 6 碼）", type="password")
+                r_pw2 = st.text_input("再輸入一次密碼 *", type="password")
+                r_bday = st.date_input("生日（選填）", value=None, min_value=date(1940, 1, 1), max_value=date.today())
+                r_addr = st.text_input("常用收件地址或超商門市（選填）")
+                r_agree = st.checkbox("我同意 MORI 保存我的資料以處理訂單與會員服務")
+                if st.form_submit_button("註冊會員", width="stretch"):
+                    if r_pw != r_pw2:
+                        st.error("兩次輸入的密碼不一樣")
+                    elif not r_agree:
+                        st.error("請勾選同意條款")
+                    else:
+                        ok, res = ms.register_member(r_phone, r_name, r_pw, r_email, r_bday or "", r_addr)
+                        if ok:
+                            ss.member = res
+                            ss.flash = f"🎉 註冊成功！歡迎加入 MORI，{res['姓名']}"
+                            st.rerun()
+                        else:
+                            st.error(res)
+
+tab_shop, tab_me = st.tabs(["🛍️ 選購商品", "📦 會員中心"])
+
+# =====================================================================
+# 選購 + 購物車
+# =====================================================================
+with tab_shop:
+    col_shop, col_cart = st.columns([2, 1])
+
+    with col_shop:
+        f_col1, f_col2 = st.columns([1, 1.5])
+        categories = ["全部"] + sorted(inv_df["類別"].unique().tolist())
+        selected_cat = f_col1.selectbox("商品分類", categories)
+        keyword = f_col2.text_input("搜尋商品名稱或代號", "")
+
+        # 前台只顯示後台設定為「上架」的商品（功能 1）
         view_df = inv_df[inv_df["上架狀態"] == "上架"].copy()
         if selected_cat != "全部":
             view_df = view_df[view_df["類別"] == selected_cat]
         if keyword.strip():
-            mask = view_df[["商品代號", "商品名稱", "類別"]].astype(str).apply(
-                lambda s: s.str.contains(keyword.strip(), case=False)
-            ).any(axis=1)
-            view_df = view_df[mask]
+            k = keyword.strip()
+            view_df = view_df[view_df["商品名稱"].str.contains(k, case=False, regex=False)
+                              | view_df["商品代號"].str.contains(k, case=False, regex=False)]
 
         if view_df.empty:
-            st.info("找不到符合條件的商品，試試看其他分類吧！")
+            st.info("目前此分類或搜尋條件下沒有商品。")
+        for _, row in view_df.iterrows():
+            sku, name, cat = row["商品代號"], row["商品名稱"], row["類別"]
+            price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
+            c1, c2, c3, c4 = st.columns([3, 1.5, 1.5, 2])
+            stock_txt = f"現貨 **{avail}** 件" if avail > 0 else "🚫 已售完"
+            c1.markdown(f"**{name}** (`{sku}`)  \n類別：{cat}｜{stock_txt}")
+            c2.markdown(f"**NT$ {ms.money(price)}**")
+            add_qty = c3.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"qty_{sku}", label_visibility="collapsed")
+            if c4.button("加入購物車", key=f"add_{sku}", disabled=(avail <= 0)):
+                in_cart = ss.cart.get(sku, 0)
+                if in_cart + add_qty > avail:
+                    st.warning(f"{name} 庫存只剩 {avail} 件（購物車已有 {in_cart} 件）")
+                else:
+                    ss.cart[sku] = in_cart + add_qty
+                    st.toast(f"已加入 {name} x {add_qty}")
+                    st.rerun()
+
+    with col_cart:
+        st.subheader("🛒 購物車")
+        items, gone = ms.build_cart(ss.cart, inv_df)
+        if gone:   # 後台下架 → 自動從購物車移除
+            for s in gone: ss.cart.pop(s, None)
+            st.warning(f"有商品已下架，已從購物車移除：{', '.join(gone)}")
+
+        if not items:
+            st.info("購物車目前是空的，請先從左側加入商品。")
         else:
-            for _, row in view_df.iterrows():
-                sku = str(row["商品代號"])
-                name = str(row["商品名稱"])
-                cat = str(row["類別"])
-                price = float(row["售價"])
-                avail = int(row[DEFAULT_SHIP_LOC])
+            price = ms.price_cart(items, ss.coupon_code, member_id)
 
-                with st.container(border=True):
-                    c1, c2, c3, c4 = st.columns([3.5, 1.5, 1.5, 2])
-                    stock_badge = f"剩餘 {avail} 件" if avail > 0 else "已售完"
-                    c1.markdown(f"**{name}**  \n`{cat}` ｜ {stock_badge}")
-                    c2.markdown(f"**NT$ {price:g}**")
-                    add_qty = c3.number_input(
-                        "數量", min_value=1, max_value=max(1, avail), value=1,
-                        key=f"qty_{sku}", label_visibility="collapsed", disabled=(avail <= 0)
-                    )
-                    if c4.button("加入購物車", key=f"add_{sku}", disabled=(avail <= 0), use_container_width=True):
-                        curr_in_cart = st.session_state.cart.get(sku, 0)
-                        if curr_in_cart + add_qty > avail:
-                            st.warning(f"「{name}」庫存僅剩 {avail} 件。")
-                        else:
-                            st.session_state.cart[sku] = curr_in_cart + add_qty
-                            st.toast(f"已加入購物車：{name} x {add_qty}")
-
-with col_cart:
-    with st.container(border=True):
-        st.subheader("🛒 您的購物車")
-        if not st.session_state.cart:
-            st.info("購物車還是空的，快去挑選喜歡的飾品吧！")
-        else:
-            total_amount = 0.0
-            summary_items = []
-            remove_keys = []
-
-            for sku, qty in st.session_state.cart.items():
-                matched = inv_df[(inv_df["商品代號"].astype(str) == sku) & (inv_df["上架狀態"] == "上架")]
-                if matched.empty:
-                    remove_keys.append(sku)
-                    continue
-                r = matched.iloc[0]
-                subtotal = float(r["售價"]) * qty
-                total_amount += subtotal
-                summary_items.append(f"{r['商品名稱']}({sku}) x{qty}")
-
-                r1, r2 = st.columns([4, 1])
-                r1.write(f"• **{r['商品名稱']}** x {qty}  \n  NT$ {subtotal:g}")
-                if r2.button("✕", key=f"rm_{sku}", help="移除商品"):
-                    remove_keys.append(sku)
-
-            for k in remove_keys:
-                st.session_state.cart.pop(k, None)
-            if remove_keys:
-                st.rerun()
+            for it in items:
+                r1, r2 = st.columns([5, 1])
+                warn = f"　⚠️ 庫存只剩 {it['avail']}" if it["qty"] > it["avail"] else ""
+                r1.write(f"• **{it['name']}** x {it['qty']} = NT$ {ms.money(it['price'] * it['qty'])}{warn}")
+                if r2.button("✕", key=f"rm_{it['sku']}"):
+                    ss.cart.pop(it["sku"], None)
+                    st.rerun()
 
             st.divider()
-            st.markdown(f"#### 訂單總計：NT$ {total_amount:g}")
+            st.write(f"商品小計：NT$ {ms.money(price['subtotal'])}")
+            if price["promo_disc"] > 0:
+                st.write(f"🎉 {price['promo_name']}：**-NT$ {ms.money(price['promo_disc'])}**")
+            for h in ms.promo_hints(items):
+                st.caption(f"💡 {h}")
 
+            # ---- 折扣碼（功能 4） ----
+            k1, k2 = st.columns([3, 1.3])
+            code_in = k1.text_input("折扣碼", placeholder="輸入折扣碼", label_visibility="collapsed", key="coupon_input")
+            if k2.button("套用", width="stretch"):
+                ss.coupon_code = code_in.strip().upper()
+                st.rerun()
+            if ss.coupon_code:
+                cp = price["coupon"]
+                if cp["ok"]:
+                    st.write(f"🎟️ {cp['msg']}：**-NT$ {ms.money(price['coupon_disc'])}**")
+                else:
+                    st.warning(f"🎟️ {ss.coupon_code}：{cp['msg']}")
+                if st.button("取消使用折扣碼"):
+                    ss.coupon_code = ""
+                    st.rerun()
+
+            st.markdown(f"### 應付金額：NT$ {ms.money(price['total'])}")
+
+            # ---- 結帳 ----
+            m = ss.member or {}
             with st.form("checkout_form"):
-                cust_name = st.text_input("收件人姓名 *")
-                cust_phone = st.text_input("聯絡電話 *", placeholder="09xx-xxx-xxx")
-                payment_method = st.selectbox(
-                    "付款方式",
-                    ["ATM 轉帳 / 網銀匯款", "超商代碼繳費（預留金流）", "貨到付款 / 待確認"],
-                )
-                logistics_method = st.selectbox(
-                    "取貨方式",
-                    ["7-11 店到店", "全家 店到店", "宅配到府"],
-                )
-                address_info = st.text_input("超商門市名稱/店號 或 收件地址 *")
-                submitted = st.form_submit_button("確認送出訂單", use_container_width=True)
+                if not ss.member:
+                    st.caption("💡 登入會員可自動帶入資料、查詢訂單，還能使用會員專屬折扣碼")
+                cust_name = st.text_input("收件人姓名 *", value=m.get("姓名", ""))
+                cust_phone = st.text_input("聯絡電話 *", value=m.get("會員帳號", ""))
+                payment_method = st.selectbox("付款方式", ["ATM 轉帳 / 超商代碼", "信用卡 / 線上刷卡（預留金流 API）", "貨到付款 / 待確認"])
+                logistics_method = st.selectbox("物流方式", ["7-11 交貨便 / 賣貨便（預留物流 API）", "全家店到店", "宅配到府"])
+                address_info = st.text_input("收件地址或超商門市名稱 *", value=m.get("預設收件資訊", ""))
+                save_addr = st.checkbox("存成我的常用收件資訊", value=False) if ss.member else False
+                submitted = st.form_submit_button(f"送出訂單（NT$ {ms.money(price['total'])}）", width="stretch")
 
                 if submitted:
                     if not cust_name.strip() or not cust_phone.strip() or not address_info.strip():
-                        st.error("請完整填寫收件人姓名、聯絡電話與收件資訊。")
+                        st.error("請完整填寫姓名、電話與收件資訊。")
                     else:
-                        with st.spinner("正在為您保留庫存並建立訂單..."):
-                            order_id = f"ORD{datetime.now().strftime('%Y%m%d%H%M%S')}"
-                            ok, msg = deduct_inventory_and_log(
-                                st.session_state.cart, DEFAULT_SHIP_LOC, order_id, cust_name.strip()
-                            )
-                            if not ok:
-                                st.error(msg)
-                            else:
-                                pay_res = create_payment_session(order_id, total_amount, payment_method)
-                                order_row = [
-                                    order_id,
-                                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                    cust_name.strip(),
-                                    cust_phone.strip(),
-                                    payment_method,
-                                    logistics_method,
-                                    address_info.strip(),
-                                    DEFAULT_SHIP_LOC,
-                                    " / ".join(summary_items),
-                                    total_amount,
-                                    f"{pay_res['status']}（{pay_res['pay_info']}）",
-                                ]
-                                append_order(order_row)
-                                st.session_state.cart = {}
-                                st.success(f"🎉 訂單建立成功！您的訂單編號為：**{order_id}**")
-                                st.info(f"付款資訊：{pay_res['pay_info']}（請截圖保存以便查詢）")
+                        ok, res = ms.place_order(
+                            ss.cart,
+                            {"姓名": cust_name.strip(), "電話": cust_phone.strip(), "收件資訊": address_info.strip()},
+                            member_id, payment_method, logistics_method, ss.coupon_code,
+                        )
+                        if ok:
+                            if save_addr:
+                                ss.member = ms.update_member(member_id, 預設收件資訊=address_info.strip())
+                            ss.cart, ss.coupon_code = {}, ""
+                            ss.flash = (f"✅ 訂單 {res['訂單編號']} 已成立！應付 NT$ {ms.money(res['訂單金額'])}｜{res['pay_info']}"
+                                        + ("　（可到「會員中心」查詢訂單）" if member_id else ""))
+                            st.rerun()
+                        else:
+                            st.error(res)
+
+# =====================================================================
+# 會員中心
+# =====================================================================
+with tab_me:
+    if not ss.member:
+        st.info("請先從左側登入或註冊會員。")
+    else:
+        mem = ss.member
+        st.subheader(f"👋 {mem['姓名']} 的會員中心")
+        st.caption(f"帳號：{mem['會員帳號']}｜等級：{mem['會員等級']}｜加入時間：{mem['註冊時間'][:10]}")
+
+        st.markdown("#### 📦 我的訂單")
+        orders = ms.read_table("orders")
+        mine = orders[orders["會員帳號"] == mem["會員帳號"]].iloc[::-1]
+        if mine.empty:
+            st.caption("還沒有訂單喔，快去逛逛吧！")
+        else:
+            st.dataframe(mine[["訂單編號", "下單時間", "商品明細", "行銷折抵", "折扣碼折抵", "訂單金額", "物流方式", "訂單狀態"]],
+                         hide_index=True, width="stretch")
+
+        a, b = st.columns(2)
+        with a:
+            st.markdown("#### ✏️ 修改資料")
+            with st.form("profile_form"):
+                p_name = st.text_input("姓名", value=mem["姓名"])
+                p_email = st.text_input("Email", value=mem["Email"])
+                p_addr = st.text_input("常用收件資訊", value=mem["預設收件資訊"])
+                if st.form_submit_button("儲存"):
+                    if p_email.strip() and not ms.EMAIL_RE.match(p_email.strip()):
+                        st.error("Email 格式不正確")
+                    else:
+                        ss.member = ms.update_member(mem["會員帳號"], 姓名=p_name.strip(), Email=p_email.strip().lower(), 預設收件資訊=p_addr.strip())
+                        ss.flash = "✅ 會員資料已更新"
+                        st.rerun()
+        with b:
+            st.markdown("#### 🔑 修改密碼")
+            with st.form("pw_form", clear_on_submit=True):
+                old_pw = st.text_input("目前密碼", type="password")
+                new_pw = st.text_input("新密碼（至少 6 碼）", type="password")
+                new_pw2 = st.text_input("再輸入一次新密碼", type="password")
+                if st.form_submit_button("更新密碼"):
+                    if not ms.check_password(mem["會員帳號"], old_pw):
+                        st.error("目前密碼不正確")
+                    elif len(new_pw) < 6 or new_pw != new_pw2:
+                        st.error("新密碼至少 6 碼，且兩次要輸入一樣")
+                    else:
+                        ms.set_password(mem["會員帳號"], new_pw)
+                        st.success("密碼已更新")
