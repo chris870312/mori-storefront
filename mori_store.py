@@ -80,6 +80,12 @@ TABLES = {
         numeric=["優惠值", "最低消費", "使用上限", "購買件數"],
         defaults={"每人限用一次": "否", "僅限會員": "否", "啟用": "是", "可累計": "否"},
     ),
+    "subscribers": dict(
+        file="subscribers_db.xlsx",
+        columns=["訂閱時間", "Email", "會員帳號", "狀態"],
+        numeric=[],
+        defaults={"狀態": "訂閱中"},
+    ),
     "site": dict(
         file="site_db.xlsx",
         columns=["項目", "內容"],
@@ -800,8 +806,24 @@ SITE_DEFAULTS = {
                  "beneath pure silhouettes, making every detail appear effortless. It is a gentle footnote to "
                  "life—unassuming, yet adding an undeniable texture to your daily presence in every gesture."),
     "Instagram": "https://www.instagram.com/mori_acc_life/",
+    "聯絡Email": "mori.acc2026@gmail.com",
+    "LINE": "",
+    "頁尾LOGO": "",
 }
-SITE_IMAGE_KEYS = ["頁首LOGO", "主視覺LOGO", "圓形照片1", "圓形照片2", "品牌故事照片"]
+SITE_IMAGE_KEYS = ["頁首LOGO", "主視覺LOGO", "頁尾LOGO", "圓形照片1", "圓形照片2", "品牌故事照片"]
+
+
+def subscribe(email: str, member_id: str = "") -> tuple[bool, str]:
+    """電子報訂閱：同一個 Email 只會記錄一次。"""
+    email = str(email).strip().lower()
+    if not EMAIL_RE.match(email):
+        return False, "Email 格式不正確"
+    df = read_table("subscribers", fresh=True)
+    if (df["Email"].str.lower() == email).any():
+        return True, "你已經訂閱過囉，謝謝你的支持！"
+    row = {"訂閱時間": now_str(), "Email": email, "會員帳號": member_id or "", "狀態": "訂閱中"}
+    write_table("subscribers", pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    return True, "訂閱成功！新品上架時會第一時間通知你。"
 
 
 def get_site() -> dict:

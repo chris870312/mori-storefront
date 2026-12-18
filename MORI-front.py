@@ -62,6 +62,15 @@ div[data-baseweb="tab-highlight"] {{ background:{BROWN} !important; }}
 .stApp .mori-card-meta {{ font-size:12px; color:{BROWN}; letter-spacing:.04em; }}
 .stApp .mori-card-price {{ font-size:16px; letter-spacing:.04em; margin:6px 0 4px; color:{INK}; }}
 .mori-chip {{ display:inline-block; background:{SOFT}; color:{BROWN}; padding:3px 10px; margin:2px 4px 2px 0; font-size:.88em; }}
+.st-key-footer {{ background:{LOGO_BROWN}; box-shadow:0 0 0 100vmax {LOGO_BROWN};
+  clip-path:inset(0 -100vmax -100vmax -100vmax); margin-top:90px; padding:56px 8px 28px; }}
+.st-key-footer p, .st-key-footer span {{ color:{CREAM}; }}
+.stApp .mori-ft-head {{ font-family:'Cormorant Garamond', serif; font-size:17px; letter-spacing:.18em; color:{CREAM};
+  margin:0 0 10px; }}
+[class*="st-key-ft_"] button {{ border:0 !important; background:transparent !important; padding:0 !important;
+  min-height:0 !important; box-shadow:none !important; justify-content:flex-start; }}
+[class*="st-key-ft_"] button p {{ color:{OAT} !important; font-size:14px !important; letter-spacing:.06em; }}
+[class*="st-key-ft_"] button:hover p {{ color:{CREAM} !important; text-decoration:underline; }}
 .mori-footer {{ background:{LOGO_BROWN}; color:{CREAM}; margin-top:80px; padding:56px 8px 28px;
   box-shadow:0 0 0 100vmax {LOGO_BROWN}; clip-path:inset(0 -100vmax -100vmax -100vmax); }}
 .mori-footer a {{ color:{OAT} !important; text-decoration:none; }}
@@ -96,6 +105,106 @@ member_id = ss.member["會員帳號"] if ss.member else ""
 NAV_CATS = [c for c in ms.CATEGORY_OPTIONS if c != "其他"]
 EN = {"全部": "ALL ITEMS", "耳環": "EARRINGS", "項鍊": "NECKLACES", "戒指": "RINGS", "手環": "BRACELETS", "手鍊": "BRACELETS", "其他": "OTHERS"}
 
+
+
+# =====================================================================
+# ✏️ 可自行修改的文字：常見問題、保養說明、隱私權政策
+#    （數字和規定請依 MORI 實際做法調整，例如出貨天數、運費、保固）
+# =====================================================================
+SHIP_DAYS = "3–5 個工作天"   # 付款確認後多久出貨
+
+FAQ = [
+    ("如何下單？",
+     "在商品頁選好數量後按「加入購物車」，再點右上角的購物袋進入結帳，填寫收件資訊、選擇付款與物流方式後送出即可。"
+     "訂單成立後畫面會顯示訂單編號；登入會員的話，也可以在「會員中心」隨時查詢。"),
+    ("有哪些付款方式？",
+     "目前提供 ATM 轉帳／超商代碼、信用卡線上刷卡，以及貨到付款。選擇 ATM 或超商代碼時，請在期限內完成付款，"
+     "我們確認款項後就會為你安排出貨。"),
+    ("下單後多久會出貨？",
+     f"現貨商品於付款確認後約 {SHIP_DAYS}出貨（不含週末及國定假日）。如遇新品上市或活動期間訂單較多，"
+     "可能稍有延遲，我們會主動通知你。"),
+    ("有哪些運送方式？運費怎麼算？",
+     "可選擇 7-11 交貨便／賣貨便、全家店到店或宅配到府。運費依你選擇的物流方式計算，"
+     "如有運費相關問題，歡迎透過「聯絡我們」詢問。"),
+    ("訂單成立後可以修改或取消嗎？",
+     "商品出貨前都可以修改或取消，請盡快透過「聯絡我們」告訴我們你的訂單編號與需要調整的內容。"
+     "商品一旦寄出就無法修改，需改走退貨流程。"),
+    ("可以退換貨嗎？",
+     "依消費者保護法，網路購物享有收到商品後 7 天的猶豫期，期間內可以申請退貨，無須說明理由。"
+     "為了讓下一位顧客也能收到完整的商品，請將商品連同原包裝、配件一起寄回。"
+     "依顧客要求製作的客製化商品（例如刻字），會在下單前另外告知不適用 7 天猶豫期。"),
+    ("收到的商品有瑕疵或寄錯怎麼辦？",
+     "非常抱歉造成你的困擾！請在收到商品 7 天內拍下商品與包裝的照片，透過「聯絡我們」提供訂單編號，"
+     "我們確認後會儘快為你更換，往返運費由 MORI 負擔。"),
+    ("配戴後皮膚會過敏嗎？",
+     "每個人的膚質不同，若你的耳朵或皮膚比較敏感，建議選擇 925 純銀、醫療鋼或抗敏材質的款式，"
+     "購買前也可以先詢問我們商品的材質。配戴時如有紅、腫、癢等不適，請立即取下並停止配戴。"),
+    ("飾品會氧化、變色嗎？",
+     "銀飾和金屬飾品接觸空氣、汗水、香水後，自然會慢慢氧化，這是正常現象。"
+     "只要依照「保養說明」的方式配戴與收納，就能大幅延長飾品的光澤。"),
+    ("飾品壞掉可以維修嗎？",
+     "如果遇到斷裂、扣頭鬆脫、掉鑽等情況，歡迎拍照透過「聯絡我們」詢問，我們會協助評估可以如何處理。"),
+    ("加入會員有什麼好處？",
+     "加入會員後，結帳時會自動帶入你的資料，可以隨時查詢訂單紀錄，還能使用會員專屬的折扣碼。"),
+    ("忘記會員密碼怎麼辦？",
+     "請透過「聯絡我們」提供你註冊的手機號碼，我們確認身分後會協助你重設密碼。"
+     "登入後也可以在「會員中心」自行修改密碼。"),
+]
+
+CARE_TIPS = [
+    ("最後戴上、最先取下",
+     "化妝、噴香水、擦乳液之後再戴上飾品；回家後第一件事先把飾品取下。化學成分是飾品變色的主要原因。"),
+    ("避開水、汗水與化學物質",
+     "洗澡、游泳、泡溫泉、運動、做家事前請取下飾品。海水、泳池的氯、溫泉的硫磺都會加速氧化。"),
+    ("配戴後輕輕擦拭",
+     "每次取下後，用乾淨的軟布（例如眼鏡布）把汗水和油脂擦乾淨再收起來。"),
+    ("分開、密封收納",
+     "每件飾品分別放進夾鏈袋，擠出空氣後封好，可以隔絕空氣減緩氧化，也避免互相刮傷或鍊子打結。"
+     "收納盒裡可以放一包乾燥劑，並放在不潮濕、不直曬的地方。"),
+    ("睡覺時記得取下",
+     "睡覺翻身容易壓到、勾到飾品，造成變形或斷裂。"),
+]
+CARE_BY_MATERIAL = [
+    ("925 純銀",
+     "銀飾氧化變黑是正常現象，可以用拭銀布輕輕擦拭恢復光澤。洗銀水請避免用在有鍍層、珍珠或寶石的部位。"),
+    ("鍍金、鍍玫瑰金",
+     "鍍層很薄，請避免用拭銀布或粗糙的布用力擦，以免把鍍層磨掉。只要用軟布輕輕擦乾淨即可。"),
+    ("醫療鋼、不鏽鋼",
+     "不容易氧化、也比較耐水，但長時間接觸汗水或海水仍可能失去光澤，配戴後擦乾就能維持得很好。"),
+    ("珍珠",
+     "珍珠是有機寶石，怕酸、怕汗、怕香水。配戴後用軟布擦拭，平放收納，避免和其他飾品碰撞。"),
+    ("水鑽、天然石",
+     "避免碰撞和摔落，以免掉鑽或裂開。黏鑽款請不要泡水，以免黏膠鬆脫。"),
+]
+
+PRIVACY_UPDATED = "2026 年 12 月 18 日"
+PRIVACY = [
+    ("一、適用範圍",
+     "本隱私權政策適用於你使用 MORI 飾物所網站（以下稱「本網站」）時，我們蒐集、處理及利用你個人資料的方式。"),
+    ("二、我們蒐集的資料",
+     "當你註冊會員、下單或訂閱電子報時，我們可能蒐集：姓名、手機號碼、Email、生日、收件地址或超商門市、"
+     "訂單與消費紀錄。會員密碼會先經過加密（雜湊）處理後才儲存，任何人（包括 MORI）都無法看到你的原始密碼。"),
+    ("三、蒐集目的與利用方式",
+     "我們只會在下列目的範圍內使用你的資料：處理訂單、付款與出貨、提供會員服務與客服聯繫、訂單與商品相關通知，"
+     "以及在你訂閱電子報時寄送新品與活動消息。"),
+    ("四、資料的利用期間、地區與對象",
+     "我們會在本網站營運期間，以及法令規定或為履行契約所需的期間內保存你的資料。"
+     "為了完成出貨與付款，會在必要範圍內將收件資訊提供給物流與金流合作廠商。"
+     "本網站使用雲端服務（例如 Google 試算表、Streamlit 網站平台）儲存與運作資料，資料可能存放於這些服務的伺服器所在地。"
+     "除上述情況或依法令要求外，我們不會將你的個人資料出售、交換或提供給其他第三方。"),
+    ("五、你的權利",
+     "依個人資料保護法，你可以向我們請求：查詢或閱覽、製給複製本、補充或更正、停止蒐集處理或利用，以及刪除你的個人資料。"
+     "請透過「聯絡我們」提出申請，我們會在確認身分後儘速處理。若你選擇不提供必要的資料，我們可能無法完成你的訂單或會員服務。"),
+    ("六、資料安全",
+     "我們會採取合理的技術與管理措施保護你的個人資料，避免遭到未經授權的存取、竄改或外洩。"),
+    ("七、Cookie 與瀏覽紀錄",
+     "本網站會使用必要的 Cookie 或瀏覽器暫存資料，維持你的購物車內容與登入狀態。你可以在瀏覽器設定中停用 Cookie，"
+     "但部分功能可能因此無法正常使用。"),
+    ("八、電子報",
+     "訂閱電子報後，如果不想再收到消息，隨時可以透過「聯絡我們」告訴我們，我們會將你從名單中移除。"),
+    ("九、政策修訂",
+     "我們可能因法令或服務調整而修訂本政策，修訂後會公布於本頁面。"),
+]
 
 # =====================================================================
 # 共用小工具
@@ -661,6 +770,126 @@ def render_story():
             go("shop", cat="全部", kw="", hero=False)
 
 
+
+# =====================================================================
+# 頁面：聯絡我們 / 常見問題 / 保養說明 / 隱私權政策
+# =====================================================================
+def text_page(eyebrow, title, intro=""):
+    _, mid, _ = st.columns([1, 3, 1])
+    with mid:
+        section_title(eyebrow, title)
+        if intro:
+            st.markdown(f"<p style='font-size:15px;line-height:1.9;color:#4A3C33'>{esc(intro)}</p>", unsafe_allow_html=True)
+    return mid
+
+
+def render_contact():
+    with text_page("CONTACT", "聯絡我們", "有任何商品、訂單或售後問題，都歡迎與我們聯繫，我們會儘快回覆你。"):
+        mail, ig, line = site["聯絡Email"], site["Instagram"], site["LINE"]
+        rows = []
+        if mail:
+            rows.append(("Email", f"<a href='mailto:{esc(mail)}' style='color:{BROWN}'>{esc(mail)}</a>"))
+        if ig.startswith("https://"):
+            handle = ig.rstrip("/").split("/")[-1]
+            rows.append(("Instagram", f"<a href='{esc(ig)}' target='_blank' rel='noopener' style='color:{BROWN}'>@{esc(handle)}</a>"))
+        if line:
+            rows.append(("LINE", f"<a href='{esc(line)}' target='_blank' rel='noopener' style='color:{BROWN}'>加入 LINE 好友</a>"
+                         if line.startswith("https://") else esc(line)))
+        st.markdown("".join(
+            f"<div style='display:flex;gap:24px;padding:18px 0;border-bottom:1px solid rgba(101,82,71,.2)'>"
+            f"<span style='width:110px;font-family:Cormorant Garamond,serif;font-size:18px;letter-spacing:.14em;color:{BROWN}'>{k}</span>"
+            f"<span style='font-size:15px'>{v}</span></div>" for k, v in rows), unsafe_allow_html=True)
+        st.write("")
+        st.caption("詢問訂單時，請附上訂單編號，可以加快處理速度喔！")
+
+
+def render_faq():
+    with text_page("FAQ", "常見問題"):
+        for q, a in FAQ:
+            with st.expander(q):
+                st.markdown(f"<p style='font-size:14px;line-height:1.9;color:#4A3C33;margin:0'>{esc(a)}</p>", unsafe_allow_html=True)
+        st.caption("沒有找到你的問題嗎？歡迎到「聯絡我們」詢問。")
+
+
+def render_care():
+    with text_page("CARE", "保養說明", "好好照顧飾品，就能讓它陪你更久。以下是幾個簡單的日常習慣："):
+        for t, body in CARE_TIPS:
+            st.markdown(f"<p style='font-family:Noto Serif TC,serif;font-size:17px;margin:18px 0 4px'>{esc(t)}</p>"
+                        f"<p style='font-size:14px;line-height:1.9;color:#4A3C33;margin:0'>{esc(body)}</p>", unsafe_allow_html=True)
+        st.write("")
+        st.markdown("<p class='mori-eyebrow' style='margin-top:28px'>BY MATERIAL</p>"
+                    "<p class='mori-h2' style='font-size:22px'>依材質保養</p>", unsafe_allow_html=True)
+        for t, body in CARE_BY_MATERIAL:
+            with st.expander(t):
+                st.markdown(f"<p style='font-size:14px;line-height:1.9;color:#4A3C33;margin:0'>{esc(body)}</p>", unsafe_allow_html=True)
+
+
+def render_privacy():
+    with text_page("PRIVACY", "隱私權政策",
+                   "MORI 飾物所重視你的隱私。為了讓你安心使用本網站，以下說明我們如何蒐集、使用及保護你的個人資料。"):
+        for t, body in PRIVACY:
+            st.markdown(f"<p style='font-family:Noto Serif TC,serif;font-size:17px;margin:22px 0 6px'>{esc(t)}</p>"
+                        f"<p style='font-size:14px;line-height:1.9;color:#4A3C33;margin:0'>{esc(body)}</p>", unsafe_allow_html=True)
+        contact = f"若對本政策有任何疑問，請來信 {site['聯絡Email']}。" if site["聯絡Email"] else ""
+        st.markdown(f"<p style='font-size:13px;color:{BROWN};margin-top:28px'>{esc(contact)}最後更新：{PRIVACY_UPDATED}</p>",
+                    unsafe_allow_html=True)
+
+
+# =====================================================================
+# 電子報訂閱 + 頁尾
+# =====================================================================
+def render_newsletter():
+    st.markdown("<div style='height:80px'></div>", unsafe_allow_html=True)
+    st.markdown(f"<p class='mori-eyebrow' style='text-align:center'>NEWSLETTER</p>"
+                f"<p class='mori-h2' style='text-align:center;font-size:26px'>第一時間收到新品消息</p>", unsafe_allow_html=True)
+    _, mid, _ = st.columns([1, 2.2, 1])
+    with mid:
+        try:
+            nl_form = st.form("newsletter_form", clear_on_submit=True, border=False)
+        except TypeError:   # 舊版 Streamlit 沒有 border 參數
+            nl_form = st.form("newsletter_form", clear_on_submit=True)
+        with nl_form:
+            n1, n2 = cols([4, 1.2])
+            email = n1.text_input("Email", placeholder="your@email.com", label_visibility="collapsed")
+            if n2.form_submit_button("訂閱", **ms.WIDE):
+                ok, msg = ms.subscribe(email, member_id)
+                (st.success if ok else st.error)(msg)
+
+
+def render_footer():
+    with keyed_container("footer"):
+        f_logo, f_shop, f_about, f_help = st.columns([2.4, 1, 1, 1.2])   # 靠上對齊
+        with f_logo:
+            if site["頁尾LOGO"]:
+                st.markdown(f"<img src='{esc(site['頁尾LOGO'])}' alt='MORI' style='width:220px;max-width:100%;display:block'>",
+                            unsafe_allow_html=True)
+            else:
+                st.markdown(f"<div style='font-family:Cormorant Garamond,serif;font-size:46px;letter-spacing:.08em;"
+                            f"color:{CREAM};line-height:1'>MORI</div><div style='font-family:Cormorant Garamond,serif;"
+                            f"font-size:15px;letter-spacing:.16em;color:{CREAM};margin-top:6px'>{esc(site['主標語'])}</div>",
+                            unsafe_allow_html=True)
+            st.markdown(f"<p style='font-size:13px;color:{OAT};line-height:1.8;margin-top:14px'>以簡約細節，為日常增添恰到好處的精緻感。</p>",
+                        unsafe_allow_html=True)
+        links = {
+            f_shop: ("SHOP", [("新品", "ft_new"), ("全部商品", "ft_all")]),
+            f_about: ("ABOUT", [("品牌故事", "ft_story"), ("聯絡我們", "ft_contact")]),
+            f_help: ("HELP", [("常見問題", "ft_faq"), ("保養說明", "ft_care"), ("隱私權政策", "ft_privacy")]),
+        }
+        clicked = None
+        for col, (head, items) in links.items():
+            with col:
+                st.markdown(f"<p class='mori-ft-head'>{head}</p>", unsafe_allow_html=True)
+                for label, key in items:
+                    if st.button(label, key=key):
+                        clicked = key
+        st.markdown(f"<div style='border-top:1px solid rgba(232,220,203,.25);margin-top:28px;padding-top:16px;font-size:12px;"
+                    f"color:{OAT};letter-spacing:.08em'>© MORI 飾物所</div>", unsafe_allow_html=True)
+    if clicked in ("ft_new", "ft_all"):
+        go("shop", cat="全部", kw="", hero=False)
+    elif clicked:
+        go({"ft_story": "story", "ft_contact": "contact", "ft_faq": "faq", "ft_care": "care", "ft_privacy": "privacy"}[clicked])
+
+
 # =====================================================================
 # 依目前頁面顯示內容
 # =====================================================================
@@ -673,17 +902,17 @@ elif ss.view == "member":
     render_member()
 elif ss.view == "story":
     render_story()
+elif ss.view == "contact":
+    render_contact()
+elif ss.view == "faq":
+    render_faq()
+elif ss.view == "care":
+    render_care()
+elif ss.view == "privacy":
+    render_privacy()
 else:
     render_shop()
 
-# ---------------- 頁尾 ----------------
-ig = site["Instagram"] if site["Instagram"].startswith("https://") else ""
-st.markdown(
-    f"<div class='mori-footer'><div style='display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px'>"
-    f"<div><div style='font-family:Cormorant Garamond,serif;font-size:34px;letter-spacing:.06em'>MORI</div>"
-    f"<div style='font-size:13px;color:{OAT};line-height:1.8'>以簡約細節，為日常增添恰到好處的精緻感。</div></div>"
-    f"<div style='font-size:13px;line-height:2.2'>"
-    + (f"<a href='{esc(ig)}' target='_blank' rel='noopener'>Instagram</a>" if ig else "")
-    + f"</div></div><div style='border-top:1px solid rgba(232,220,203,.25);margin-top:28px;padding-top:16px;font-size:12px;"
-      f"color:{OAT};letter-spacing:.08em'>© MORI 飾物所</div></div>",
-    unsafe_allow_html=True)
+if ss.view not in ("cart", "member") and not _qp_sku:
+    render_newsletter()
+render_footer()
