@@ -46,6 +46,9 @@ div[data-baseweb="tab-highlight"] {{ background:{BROWN} !important; }}
 [class*="st-key-nav_"] button p {{ font-size:14px !important; letter-spacing:.08em; white-space:nowrap; }}
 [class*="st-key-nav_"] button:hover p, [class*="st-key-hdr_"] button:hover p {{ color:{BROWN}; }}
 [class*="st-key-nav_"][class*="_on"] button p {{ border-bottom:1px solid {INK}; padding-bottom:2px; }}
+[class*="st-key-navrow"] [data-testid="stHorizontalBlock"] {{ justify-content:center; gap:34px !important; flex-wrap:nowrap !important; }}
+[class*="st-key-navrow"] [data-testid="stColumn"] {{ flex:0 0 auto !important; width:auto !important; min-width:0 !important; }}
+[class*="st-key-navrow"] [data-testid="stColumn"] .stButton, [class*="st-key-navrow"] [data-testid="stColumn"] button {{ width:auto !important; }}
 .st-key-hdr_logo button p {{ font-family:'Cormorant Garamond', serif !important; font-size:34px !important;
   letter-spacing:.06em; color:{LOGO_BROWN}; line-height:1; }}
 .st-key-hdr_cart button p, .st-key-hdr_member button p, .st-key-hdr_search button p {{ font-size:13px !important; }}
@@ -65,7 +68,7 @@ div[data-baseweb="tab-highlight"] {{ background:{BROWN} !important; }}
 
 @media (max-width: 640px) {{
   .st-key-hdr_logo button p {{ font-size:28px !important; }}
-  [class*="st-key-navrow"] [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; overflow-x:auto; gap:.25rem; }}
+  [class*="st-key-navrow"] [data-testid="stHorizontalBlock"] {{ justify-content:flex-start; overflow-x:auto; gap:18px !important; }}
   [class*="st-key-navrow"] [data-testid="stColumn"], [class*="st-key-iconrow"] [data-testid="stColumn"] {{
     min-width:auto !important; width:auto !important; flex:0 0 auto !important; }}
   [class*="st-key-iconrow"] [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; justify-content:flex-end; }}
@@ -256,12 +259,18 @@ if site["頁首LOGO"]:   # 有上傳 LOGO 圖時，把圖片放在 LOGO 按鈕�
                 f" width:190px; height:52px; }} .st-key-hdr_logo button p {{ visibility:hidden; }}</style>",
                 unsafe_allow_html=True)
 
+# 後台下架的商品，每次打開任何頁面都先從購物車移除（右上角件數才會正確）
+_, _gone = ms.build_cart(ss.cart, inv_df)
+if _gone:
+    for _s in _gone:
+        ss.cart.pop(_s, None)
+    ss.flash = f"有商品已下架，已從購物車移除：{', '.join(_gone)}"
 cart_count = sum(ss.cart.values())
 in_product = bool(st.query_params.get("sku", ""))
 with keyed_container("header"):
     h_logo, h_nav, h_icons = cols([2.2, 5.6, 2.2])
     with h_logo:
-        if st.button("MORi", key="hdr_logo", help="回到首頁"):
+        if st.button("MORI", key="hdr_logo", help="回到首頁"):
             go("shop", cat="全部", kw="", hero=True, show_search=False)
     with h_nav, keyed_container("navrow"):
         labels = ["新品 New"] + NAV_CATS + ["品牌故事"]
@@ -444,7 +453,7 @@ def render_hero():
         else:
             st.markdown(
                 f"<div style='font-family:Cormorant Garamond,serif;color:{LOGO_BROWN};font-size:clamp(72px,11vw,150px);"
-                f"line-height:.95;letter-spacing:.08em;margin-top:28px'>MORi</div>"
+                f"line-height:.95;letter-spacing:.08em;margin-top:28px'>MORI</div>"
                 f"<div style='font-family:Cormorant Garamond,serif;color:{LOGO_BROWN};font-size:clamp(20px,2.6vw,34px);"
                 f"letter-spacing:.16em;margin:6px 0 4px'>{esc(site['主標語'])}</div>", unsafe_allow_html=True)
         st.markdown(f"<p style='font-family:Noto Serif TC,serif;font-size:22px;line-height:1.7;letter-spacing:.1em;"
@@ -472,59 +481,54 @@ def render_shop():
     if ss.hero and ss.cat == "全部" and not ss.kw:
         render_hero()
 
-    col_shop, col_cart = st.columns([2.2, 1])
-    with col_shop:
-        if ss.kw:
-            section_title("SEARCH", f"搜尋「{ss.kw}」")
-        elif ss.cat == "全部":
-            section_title("NEW ARRIVALS", "本季新品")
-        else:
-            section_title(EN.get(ss.cat, ss.cat.upper()), ss.cat)
+    if ss.kw:
+        section_title("SEARCH", f"搜尋「{ss.kw}」")
+    elif ss.cat == "全部":
+        section_title("NEW ARRIVALS", "本季新品")
+    else:
+        section_title(EN.get(ss.cat, ss.cat.upper()), ss.cat)
 
-        f_col1, f_col2 = st.columns([1, 1.5])
-        categories = list(dict.fromkeys(["全部"] + NAV_CATS + sorted(inv_df["類別"].unique().tolist())))
-        if ss.cat not in categories:
-            ss.cat = "全部"
-        # 篩選欄位用自己的 key，再同步回 ss.cat / ss.kw（切換頁面時才不會遺失）
-        ss["cat_sel"], ss["kw_box"] = ss.cat, ss.kw
-        f_col1.selectbox("商品分類", categories, key="cat_sel",
-                         on_change=lambda: ss.update(cat=ss["cat_sel"], hero=ss["cat_sel"] == "全部" and ss.hero))
-        f_col2.text_input("搜尋商品名稱或代號", key="kw_box", on_change=lambda: ss.update(kw=ss["kw_box"].strip()))
+    f_col1, f_col2, _ = st.columns([1, 1.5, 1.5])
+    categories = list(dict.fromkeys(["全部"] + NAV_CATS + sorted(inv_df["類別"].unique().tolist())))
+    if ss.cat not in categories:
+        ss.cat = "全部"
+    # 篩選欄位用自己的 key，再同步回 ss.cat / ss.kw（切換頁面時才不會遺失）
+    ss["cat_sel"], ss["kw_box"] = ss.cat, ss.kw
+    f_col1.selectbox("商品分類", categories, key="cat_sel",
+                     on_change=lambda: ss.update(cat=ss["cat_sel"], hero=ss["cat_sel"] == "全部" and ss.hero))
+    f_col2.text_input("搜尋商品名稱或代號", key="kw_box", on_change=lambda: ss.update(kw=ss["kw_box"].strip()))
 
-        # 前台只顯示後台設定為「上架」的商品
-        view_df = inv_df[inv_df["上架狀態"] == "上架"].copy()
-        if ss.cat != "全部":
-            view_df = view_df[view_df["類別"] == ss.cat]
-        if ss.kw.strip():
-            k = ss.kw.strip()
-            view_df = view_df[view_df["商品名稱"].str.contains(k, case=False, regex=False)
-                              | view_df["商品代號"].str.contains(k, case=False, regex=False)]
+    # 前台只顯示後台設定為「上架」的商品
+    view_df = inv_df[inv_df["上架狀態"] == "上架"].copy()
+    if ss.cat != "全部":
+        view_df = view_df[view_df["類別"] == ss.cat]
+    if ss.kw.strip():
+        k = ss.kw.strip()
+        view_df = view_df[view_df["商品名稱"].str.contains(k, case=False, regex=False)
+                          | view_df["商品代號"].str.contains(k, case=False, regex=False)]
 
-        if view_df.empty:
-            note("目前此分類或搜尋條件下沒有商品。")
-        rows = list(view_df.iterrows())
-        for start_i in range(0, len(rows), 3):   # 每列 3 張商品卡
-            grid = st.columns(3)
-            for col, (_, row) in zip(grid, rows[start_i:start_i + 3]):
-                sku, name, cat = row["商品代號"], row["商品名稱"], row["類別"]
-                price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
-                with col, card_box():
-                    st.markdown(cover_html(ms.get_photos(row)), unsafe_allow_html=True)
-                    stock_txt = f"現貨 {avail} 件" if avail > 0 else "已售完"
-                    st.markdown(f"<p class='mori-card-name'>{esc(name)}</p>"
-                                f"<span class='mori-card-meta'>{esc(cat)}｜{stock_txt}</span>"
-                                f"<p class='mori-card-price'>NT$ {ms.money(price)}</p>", unsafe_allow_html=True)
-                    if st.button("查看商品", key=f"view_{sku}", **ms.WIDE):
-                        open_product(sku)
-                    add_qty = st.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"qty_{sku}")
-                    if st.button("加入購物車", key=f"add_{sku}", disabled=(avail <= 0), type="primary", **ms.WIDE):
-                        if add_to_cart(sku, add_qty, avail, name):
-                            st.rerun()
+    if view_df.empty:
+        note("目前此分類或搜尋條件下沒有商品。")
+    rows = list(view_df.iterrows())
+    per_row = 4   # 每列 4 張商品卡（購物車改放右上角，商品區放滿整個寬度）
+    for start_i in range(0, len(rows), per_row):
+        grid = st.columns(per_row)
+        for col, (_, row) in zip(grid, rows[start_i:start_i + per_row]):
+            sku, name, cat = row["商品代號"], row["商品名稱"], row["類別"]
+            price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
+            with col, card_box():
+                st.markdown(cover_html(ms.get_photos(row)), unsafe_allow_html=True)
+                stock_txt = f"現貨 {avail} 件" if avail > 0 else "已售完"
+                st.markdown(f"<p class='mori-card-name'>{esc(name)}</p>"
+                            f"<span class='mori-card-meta'>{esc(cat)}｜{stock_txt}</span>"
+                            f"<p class='mori-card-price'>NT$ {ms.money(price)}</p>", unsafe_allow_html=True)
+                if st.button("查看商品", key=f"view_{sku}", **ms.WIDE):
+                    open_product(sku)
+                add_qty = st.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"qty_{sku}")
+                if st.button("加入購物車", key=f"add_{sku}", disabled=(avail <= 0), type="primary", **ms.WIDE):
+                    if add_to_cart(sku, add_qty, avail, name):
+                        st.rerun()
 
-    with col_cart:
-        st.markdown("<p class='mori-eyebrow'>SHOPPING BAG</p><p class='mori-h2' style='font-size:22px'>購物車</p>",
-                    unsafe_allow_html=True)
-        render_cart()
 
 
 # =====================================================================
@@ -676,7 +680,7 @@ else:
 ig = site["Instagram"] if site["Instagram"].startswith("https://") else ""
 st.markdown(
     f"<div class='mori-footer'><div style='display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px'>"
-    f"<div><div style='font-family:Cormorant Garamond,serif;font-size:34px;letter-spacing:.06em'>MORi</div>"
+    f"<div><div style='font-family:Cormorant Garamond,serif;font-size:34px;letter-spacing:.06em'>MORI</div>"
     f"<div style='font-size:13px;color:{OAT};line-height:1.8'>以簡約細節，為日常增添恰到好處的精緻感。</div></div>"
     f"<div style='font-size:13px;line-height:2.2'>"
     + (f"<a href='{esc(ig)}' target='_blank' rel='noopener'>Instagram</a>" if ig else "")
