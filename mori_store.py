@@ -80,6 +80,12 @@ TABLES = {
         numeric=["優惠值", "最低消費", "使用上限", "購買件數"],
         defaults={"每人限用一次": "否", "僅限會員": "否", "啟用": "是", "可累計": "否"},
     ),
+    "site": dict(
+        file="site_db.xlsx",
+        columns=["項目", "內容"],
+        numeric=[],
+        defaults={},
+    ),
     "members": dict(
         file="members_db.xlsx",
         columns=["會員帳號", "姓名", "Email", "生日", "預設收件資訊", "密碼雜湊", "密碼鹽",
@@ -742,17 +748,17 @@ def set_photos(sku: str, urls: list[str]) -> None:
 
 
 def _shrink_image(data: bytes, max_side: int = 1200) -> bytes:
-    """壓縮成最長邊 1200px 的 JPG，上傳更快、前台載入也更快。"""
+    """壓縮成最長邊 1200px。有透明背景的圖（例如 LOGO）存成 PNG 保留透明，其他存成 JPG。"""
     from PIL import Image, ImageOps
     import io
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
-    if img.mode not in ("RGB", "L"):
-        bg = Image.new("RGB", img.size, (255, 255, 255))
-        bg.paste(img, mask=img.convert("RGBA").split()[-1])
-        img = bg
+    has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
     img.thumbnail((max_side, max_side))
     out = io.BytesIO()
-    img.convert("RGB").save(out, "JPEG", quality=85, optimize=True)
+    if has_alpha:
+        img.convert("RGBA").save(out, "PNG", optimize=True)
+    else:
+        img.convert("RGB").save(out, "JPEG", quality=85, optimize=True)
     return out.getvalue()
 
 
@@ -772,6 +778,46 @@ def upload_photo(data: bytes, name: str = "") -> str:
         msg = (js.get("error") or {}).get("message") if isinstance(js.get("error"), dict) else js.get("error")
         raise RuntimeError(f"上傳失敗（{r.status_code}）：{msg or r.text[:200]}")
     return js["data"]["url"]
+
+
+# ====================================================================
+# 6.6 前台外觀設定（公告、標語、LOGO、主視覺照片…）
+# ====================================================================
+SITE_DEFAULTS = {
+    "公告文字": "ADDS A NOTE TO YOUR LIFE · MORI 飾物所 正式開幕",
+    "主標語": "ADDS A NOTE TO YOUR LIFE.",
+    "副標語": "不需要太多，一點細節就很剛好。",
+    "頁首LOGO": "",
+    "主視覺LOGO": "",
+    "圓形照片1": "",
+    "圓形照片2": "",
+    "品牌故事照片": "",
+    "品牌故事標題": "The Power of Stillness:\nBuilding Self Amidst the Noise",
+    "品牌故事內容": ("Amidst the chaotic city rhythm, we choose to build strength in stillness. MORI holds a sharp and "
+                 "steadfast aesthetic stance against fleeting trends. We offer no temporary gilding—only eternal "
+                 "belonging, returning jewelry to its essence as your most solid, silent armor.\n\n"
+                 "We know that \"simplicity\" is the ultimate complexity. MORI conceals masterful craftsmanship "
+                 "beneath pure silhouettes, making every detail appear effortless. It is a gentle footnote to "
+                 "life—unassuming, yet adding an undeniable texture to your daily presence in every gesture."),
+    "Instagram": "https://www.instagram.com/mori_acc_life/",
+}
+SITE_IMAGE_KEYS = ["頁首LOGO", "主視覺LOGO", "圓形照片1", "圓形照片2", "品牌故事照片"]
+
+
+def get_site() -> dict:
+    df = read_table("site")
+    saved = {r["項目"]: r["內容"] for _, r in df.iterrows() if r["項目"]}
+    out = dict(SITE_DEFAULTS)
+    for k, v in saved.items():
+        if k in out and (v or k in SITE_IMAGE_KEYS):
+            out[k] = v.replace("\\n", "\n")
+    return out
+
+
+def set_site(updates: dict) -> None:
+    cur = get_site()
+    cur.update({k: str(v) for k, v in updates.items() if k in SITE_DEFAULTS})
+    write_table("site", pd.DataFrame([{"項目": k, "內容": v} for k, v in cur.items()]))
 
 # ====================================================================
 # 7. 購物車 & 下單
