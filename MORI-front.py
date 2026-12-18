@@ -1,6 +1,8 @@
 import html
+import json
 from datetime import date
 import streamlit as st
+import streamlit.components.v1 as components
 
 import mori_store as ms   # ✨ 與後台共用的資料層（要跟這個檔案一起放上 GitHub）
 
@@ -83,6 +85,145 @@ with st.sidebar:
                         else:
                             st.error(res)
 
+
+# ---------------- 共用小工具 ----------------
+def card_box():
+    try:
+        return st.container(border=True)
+    except TypeError:   # 舊版 Streamlit 沒有 border 參數
+        return st.container()
+
+
+def cover_html(photos):
+    if photos:
+        return (f"<img src='{html.escape(photos[0], quote=True)}' loading='lazy' "
+                "style='width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px'>")
+    return ("<div style='width:100%;aspect-ratio:1/1;border-radius:10px;background:#F3E9DC;"
+            "display:flex;align-items:center;justify-content:center;font-size:48px'>💍</div>")
+
+
+def open_product(sku):
+    st.query_params["sku"] = sku   # 網址會變成 ...streamlit.app/?sku=商品代號，可直接分享
+    st.rerun()
+
+
+def close_product():
+    if "sku" in st.query_params:
+        del st.query_params["sku"]
+    st.rerun()
+
+
+def gallery_html(photos) -> str:
+    """商品頁的相簿：大圖 + 左右箭頭 + 縮圖列（點縮圖切換、可左右滑、鍵盤方向鍵）。"""
+    urls = json.dumps(photos or [], ensure_ascii=False).replace("</", "<\\/")
+    return """
+<style>
+  body{margin:0;font-family:sans-serif}
+  .main{position:relative;width:100%;height:460px;background:#F7F2EC;border-radius:12px;overflow:hidden;
+        display:flex;align-items:center;justify-content:center;user-select:none}
+  .main img{max-width:100%;max-height:100%;object-fit:contain}
+  .empty{font-size:80px}
+  .nav{position:absolute;top:50%;transform:translateY(-50%);border:none;background:rgba(255,255,255,.9);
+       width:40px;height:40px;border-radius:50%;font-size:24px;line-height:40px;cursor:pointer;color:#5D4037;
+       box-shadow:0 1px 5px rgba(0,0,0,.25)}
+  .nav:hover{background:#fff}
+  .prev{left:12px}.next{right:12px}
+  .count{position:absolute;bottom:10px;right:12px;background:rgba(0,0,0,.45);color:#fff;font-size:12px;
+         padding:2px 9px;border-radius:10px}
+  .thumbs{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .thumbs img{width:68px;height:68px;object-fit:cover;border-radius:8px;cursor:pointer;
+              border:2px solid transparent;opacity:.65;transition:opacity .15s}
+  .thumbs img:hover{opacity:1}
+  .thumbs img.on{border-color:#795548;opacity:1}
+</style>
+<div class="main" id="main">
+  <img id="big" alt="">
+  <button class="nav prev" id="prev" aria-label="上一張">&#8249;</button>
+  <button class="nav next" id="next" aria-label="下一張">&#8250;</button>
+  <span class="count" id="cnt"></span>
+</div>
+<div class="thumbs" id="th"></div>
+<script>
+const U = __URLS__; let i = 0;
+const main = document.getElementById('main'), big = document.getElementById('big'),
+      th = document.getElementById('th'), cnt = document.getElementById('cnt');
+function show(k){
+  i = (k + U.length) % U.length; big.src = U[i]; cnt.textContent = (i + 1) + ' / ' + U.length;
+  [...th.children].forEach((e, j) => e.className = (j === i ? 'on' : ''));
+}
+if (!U.length) {
+  main.innerHTML = '<div class="empty">💍</div>';
+} else {
+  U.forEach((s, k) => { const t = document.createElement('img'); t.src = s; t.onclick = () => show(k); th.appendChild(t); });
+  document.getElementById('prev').onclick = () => show(i - 1);
+  document.getElementById('next').onclick = () => show(i + 1);
+  if (U.length < 2) { ['prev','next','cnt'].forEach(x => document.getElementById(x).style.display = 'none'); th.style.display = 'none'; }
+  let x0 = null;
+  main.addEventListener('touchstart', e => x0 = e.touches[0].clientX, {passive: true});
+  main.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 40) show(i + (dx < 0 ? 1 : -1)); x0 = null; });
+  document.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') show(i - 1); if (e.key === 'ArrowRight') show(i + 1); });
+  show(0);
+}
+try {  // 打開商品頁時捲回最上面
+  const d = window.parent.document;
+  d.querySelectorAll('section.main, [data-testid="stMain"], [data-testid="stAppViewContainer"]').forEach(e => e.scrollTo(0, 0));
+  window.parent.scrollTo(0, 0);
+} catch (e) {}
+</script>""".replace("__URLS__", urls)
+
+
+def render_product_page(sku: str) -> None:
+    m = inv_df[(inv_df["商品代號"] == sku) & (inv_df["上架狀態"] == "上架")]
+    if st.button("← 回到商品列表"):
+        close_product()
+    if m.empty:
+        st.info("這個商品目前沒有販售，看看其他商品吧！")
+        return
+    row = m.iloc[0]
+    name, cat, price = row["商品名稱"], row["類別"], float(row["售價"])
+    avail, photos = int(row[ms.FRONT_SHIP_LOC]), ms.get_photos(row)
+
+    left, right = st.columns([1.25, 1])
+    with left:
+        h = 560 if len(photos) > 1 else 475
+        if hasattr(st, "iframe"):   # 新版 Streamlit
+            st.iframe(gallery_html(photos), height=h)
+        else:                       # 舊版 Streamlit
+            components.html(gallery_html(photos), height=h, scrolling=False)
+    with right:
+        st.markdown(f"## {html.escape(name)}")
+        st.caption(f"商品代號：{sku}｜類別：{cat}")
+        st.markdown(f"# NT$ {ms.money(price)}")
+        promos = [r for _, r in ms.active_promotions().iterrows() if r["適用類別"] in ("", "全部", cat)]
+        for r in promos:
+            st.markdown(f"<span style='display:inline-block;background:#F3E9DC;color:#5D4037;border-radius:12px;"
+                        f"padding:3px 10px;margin:2px 4px 2px 0;font-size:0.9em'>🎉 {html.escape(r['方案名稱'])}｜"
+                        f"{html.escape(ms.describe_promo(r))}</span>", unsafe_allow_html=True)
+        st.write("")
+        st.write(f"現貨 **{avail}** 件" if avail > 0 else "🚫 目前已售完")
+        in_cart = ss.cart.get(sku, 0)
+        if in_cart:
+            st.caption(f"購物車裡已有 {in_cart} 件")
+        qty = st.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"pqty_{sku}")
+        if st.button("🛒 加入購物車", key=f"padd_{sku}", disabled=(avail <= 0), type="primary", **ms.WIDE):
+            if in_cart + qty > avail:
+                st.warning(f"庫存只剩 {avail} 件（購物車已有 {in_cart} 件）")
+            else:
+                ss.cart[sku] = in_cart + qty
+                st.toast(f"已加入 {name} x {qty}")
+                st.rerun()
+        n_cart = sum(ss.cart.values())
+        if n_cart and st.button(f"前往結帳（購物車 {n_cart} 件）", key="goto_cart", **ms.WIDE):
+            close_product()
+
+
+# ---------------- 單一商品頁（網址帶 ?sku=商品代號 時顯示） ----------------
+_qp_sku = st.query_params.get("sku", "")
+if _qp_sku:
+    render_product_page(str(_qp_sku))
+    st.stop()
+
 tab_shop, tab_me = st.tabs(["🛍️ 選購商品", "📦 會員中心"])
 
 # =====================================================================
@@ -108,16 +249,6 @@ with tab_shop:
 
         if view_df.empty:
             st.info("目前此分類或搜尋條件下沒有商品。")
-        def card_box():
-            try:
-                return st.container(border=True)
-            except TypeError:   # 舊版 Streamlit 沒有 border 參數
-                return st.container()
-
-        def img_html(url, extra=""):
-            return (f"<img src='{html.escape(url, quote=True)}' loading='lazy' "
-                    f"style='width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;{extra}'>")
-
         rows = list(view_df.iterrows())
         for start_i in range(0, len(rows), 3):   # 每列 3 張商品卡
             grid = st.columns(3)
@@ -126,16 +257,9 @@ with tab_shop:
                 price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
                 photos = ms.get_photos(row)
                 with col, card_box():
-                    if photos:
-                        st.markdown(img_html(photos[0]), unsafe_allow_html=True)
-                    else:
-                        st.markdown("<div style='width:100%;aspect-ratio:1/1;border-radius:10px;background:#F3E9DC;"
-                                    "display:flex;align-items:center;justify-content:center;font-size:48px'>💍</div>",
-                                    unsafe_allow_html=True)
-                    if len(photos) > 1:
-                        with st.expander(f"📷 看全部 {len(photos)} 張照片"):
-                            for u in photos:
-                                st.markdown(img_html(u, "margin-bottom:8px"), unsafe_allow_html=True)
+                    st.markdown(cover_html(photos), unsafe_allow_html=True)
+                    if st.button("🔍 查看商品", key=f"view_{sku}", **ms.WIDE):
+                        open_product(sku)
                     stock_txt = f"現貨 {avail} 件" if avail > 0 else "🚫 已售完"
                     st.markdown(f"**{html.escape(name)}**  \n<span style='color:#888;font-size:0.85em'>{html.escape(sku)}｜{html.escape(cat)}｜{stock_txt}</span>",
                                 unsafe_allow_html=True)
