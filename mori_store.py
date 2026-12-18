@@ -23,6 +23,10 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
+# 新舊版 Streamlit 相容：1.50 以上用 width="stretch"，舊版用 use_container_width=True
+_ST_VER = tuple(int(x) for x in re.findall(r"\d+", st.__version__)[:2])
+WIDE = {"width": "stretch"} if _ST_VER >= (1, 50) else {"use_container_width": True}
+
 # ====================================================================
 # 1. 基本設定
 # ====================================================================
@@ -33,7 +37,9 @@ CATEGORY_OPTIONS = ["耳環", "項鍊", "戒指", "手環", "其他"]
 FRONT_SHIP_LOC = "總倉庫"            # 前台訂單一律從這個倉扣庫存
 
 PROMO_TYPES = ["滿額折現", "滿額打折", "任選N件特價"]
-COUPON_TYPES = ["折抵金額", "打折"]
+COUPON_TYPES = ["折抵金額", "打折", "買N送M"]
+MAX_PHOTOS = 5                       # 每個商品最多幾張照片
+PHOTO_SEP = " | "                    # 照片網址在試算表裡的分隔符號
 MEMBER_LEVELS = ["一般會員", "VIP"]
 MEMBER_STATUS = ["正常", "停用"]
 ORDER_STATUS_OPTIONS = ["待付款", "待繳費", "貨到付款 / 待確認", "已付款", "備貨中", "已出貨", "已完成", "已取消"]
@@ -42,7 +48,7 @@ YES_NO = ["是", "否"]
 TABLES = {
     "inventory": dict(
         file="inventory_db.xlsx",
-        columns=["商品代號", "商品名稱", "類別", "成本", "售價", *LOCATIONS, "庫存總計", "上架狀態"],
+        columns=["商品代號", "商品名稱", "類別", "成本", "售價", *LOCATIONS, "庫存總計", "上架狀態", "商品照片"],
         numeric=["成本", "售價", *LOCATIONS, "庫存總計"],
         defaults={"類別": "其他", "上架狀態": "上架"},
     ),
@@ -70,9 +76,9 @@ TABLES = {
     "coupons": dict(
         file="coupons_db.xlsx",
         columns=["折扣碼", "類型", "優惠值", "最低消費", "使用上限", "每人限用一次", "僅限會員",
-                 "開始日期", "結束日期", "啟用", "備註"],
-        numeric=["優惠值", "最低消費", "使用上限"],
-        defaults={"每人限用一次": "否", "僅限會員": "否", "啟用": "是"},
+                 "開始日期", "結束日期", "啟用", "備註", "適用商品", "購買件數", "可累計"],
+        numeric=["優惠值", "最低消費", "使用上限", "購買件數"],
+        defaults={"每人限用一次": "否", "僅限會員": "否", "啟用": "是", "可累計": "否"},
     ),
     "members": dict(
         file="members_db.xlsx",
@@ -117,12 +123,27 @@ def _date10(v) -> str:
 # ====================================================================
 # 2. 儲存層（Excel / Google Sheets 自動切換）
 # ====================================================================
-def storage_mode() -> str:
+def has_secrets() -> bool:
+    """有 secrets.toml 才去讀，避免舊版 Streamlit 在畫面上跳出紅色「No secrets found」。"""
     try:
-        if "gcp_service_account" in st.secrets and "gsheet_key" in st.secrets:
-            return "gsheets"
+        return bool(st.secrets.load_if_toml_exists())
     except Exception:
-        pass
+        return False
+
+
+def get_secret(key: str, sub: str | None = None, default=""):
+    if not has_secrets():
+        return default
+    try:
+        v = st.secrets[key]
+        return v[sub] if sub else v
+    except Exception:
+        return default
+
+
+def storage_mode() -> str:
+    if get_secret("gcp_service_account", default=None) is not None and get_secret("gsheet_key"):
+        return "gsheets"
     return "excel"
 
 
@@ -301,6 +322,40 @@ def save_inventory(df: pd.DataFrame) -> None:
     write_table("inventory", df)
 
 
+EDITABLE_FIELDS = ["商品名稱", "類別", "成本", "售價"]
+
+
+def update_products(changes: dict) -> list[tuple]:
+    """只更新有改動的商品欄位。changes = {商品代號: {"售價": 450, ...}}
+    會先重新讀取最新庫存再寫回，不會蓋掉前台剛扣掉的庫存數量。
+    回傳實際變更 [(商品代號, 欄位, 舊值, 新值), ...]"""
+    inv = load_inventory(fresh=True)
+    done = []
+    for sku, fields in changes.items():
+        mask = inv["商品代號"] == str(sku)
+        if not mask.any():
+            continue
+        for f, new in fields.items():
+            if f not in EDITABLE_FIELDS:
+                continue
+            old = inv.loc[mask, f].iloc[0]
+            if f in ("成本", "售價"):
+                new = round(float(new), 1)
+                if float(old) == new:
+                    continue
+            else:
+                new = str(new).strip()
+                if str(old) == new or not new:
+                    continue
+            inv.loc[mask, f] = new
+            done.append((str(sku), f, old, new))
+    if done:
+        save_inventory(inv)
+        add_logs([(sku, "修改資料", 0, "-", f"{f}：{money(o) if f in ('成本', '售價') else o} → {money(n) if f in ('成本', '售價') else n}")
+                  for sku, f, o, n in done])
+    return done
+
+
 def add_logs(rows: list[tuple]) -> None:
     """一次寫入多筆紀錄。rows = [(商品代號, 動作, 數量, 來源/目標, 備註), ...]"""
     if not rows:
@@ -457,12 +512,50 @@ def validate_promo_row(r) -> str:
 # ====================================================================
 # 5. 折扣碼
 # ====================================================================
+def coupon_skus(c) -> list[str]:
+    """折扣碼的適用商品代號清單；空清單 = 全單適用。"""
+    return [x for x in re.split(r"[,，\s]+", str(c.get("適用商品", "")).strip()) if x]
+
+
 def describe_coupon(c) -> str:
     val, mn = float(c["優惠值"]), float(c["最低消費"])
-    head = f"滿 {money(mn)} " if mn > 0 else ""
+    scope = "指定商品" if coupon_skus(c) else ""
+    head = f"{scope}滿 {money(mn)} " if mn > 0 else scope
+    if c["類型"] == "買N送M":
+        return f"{head}買 {int(float(c['購買件數']))} 送 {int(val)}".strip()
     if c["類型"] == "打折":
         return f"{head}享 {fmt_zhe(val)}" if head else f"全單 {fmt_zhe(val)}"
-    return f"{head}折 {money(val)} 元" if head else f"折 {money(val)} 元"
+    cum = "（每滿一次折一次）" if _yes(c.get("可累計", "否")) and mn > 0 else ""
+    return (f"{head}折 {money(val)} 元" if head else f"折 {money(val)} 元") + cum
+
+
+def calc_coupon_discount(c, items: list[dict], after_promo: float) -> tuple[float, str]:
+    """回傳 (折抵金額, 無法使用時的原因)。指定商品的門檻以「那些商品的小計」計算。"""
+    skus = coupon_skus(c)
+    if skus:
+        el = [i for i in items if i["sku"] in skus]
+        if not el:
+            return 0, f"此折扣碼僅限指定商品使用（{', '.join(skus)}），購物車裡沒有這些商品"
+        base = sum(i["price"] * i["qty"] for i in el)
+    else:
+        el, base = items, after_promo
+    mn, val = float(c["最低消費"]), float(c["優惠值"])
+    what = "指定商品" if skus else ""
+    if base < mn:
+        return 0, f"此折扣碼需{what}滿 NT$ {money(mn)} 才能使用（還差 NT$ {money(mn - base)}）"
+    if c["類型"] == "折抵金額":
+        disc = (base // mn) * val if (_yes(c.get("可累計", "否")) and mn > 0) else val
+    elif c["類型"] == "打折":
+        disc = base * (1 - val / 100)
+    else:   # 買N送M：每 N+M 件一組，組內最便宜的 M 件免費
+        n, m = int(float(c["購買件數"])), int(val)
+        units = sorted([i["price"] for i in el for _ in range(int(i["qty"]))], reverse=True)
+        if len(units) < n + m:
+            return 0, f"此折扣碼需購買 {n + m} 件{what or '商品'}（買 {n} 送 {m}），目前 {len(units)} 件"
+        disc = 0.0
+        for g in range(len(units) // (n + m)):
+            disc += sum(units[g * (n + m):(g + 1) * (n + m)][n:])
+    return round(min(disc, base, after_promo)), ""
 
 
 def coupon_usage(orders_df: pd.DataFrame | None = None) -> pd.Series:
@@ -471,7 +564,7 @@ def coupon_usage(orders_df: pd.DataFrame | None = None) -> pd.Series:
     return valid["折扣碼"].str.upper().value_counts()
 
 
-def validate_coupon(code: str, amount: float, member_id: str = "", orders_df=None) -> dict:
+def validate_coupon(code: str, amount: float, member_id: str = "", orders_df=None, items=None) -> dict:
     code = str(code).strip().upper()
     res = {"ok": False, "code": code, "discount": 0, "msg": ""}
     if not code:
@@ -489,9 +582,6 @@ def validate_coupon(code: str, amount: float, member_id: str = "", orders_df=Non
     if (_yes(c["僅限會員"]) or _yes(c["每人限用一次"])) and not member_id:
         res["msg"] = "此折扣碼限會員使用，請先登入會員"
         return res
-    if amount < float(c["最低消費"]):
-        res["msg"] = f"此折扣碼需滿 NT$ {money(c['最低消費'])} 才能使用（還差 NT$ {money(float(c['最低消費']) - amount)}）"
-        return res
     orders_df = read_table("orders") if orders_df is None else orders_df
     used = orders_df[(orders_df["折扣碼"].str.upper() == code) & ~orders_df["訂單狀態"].str.contains("取消")]
     limit = int(float(c["使用上限"]))
@@ -501,9 +591,12 @@ def validate_coupon(code: str, amount: float, member_id: str = "", orders_df=Non
     if _yes(c["每人限用一次"]) and (used["會員帳號"] == member_id).any():
         res["msg"] = "您已經使用過這個折扣碼囉"
         return res
-    val = float(c["優惠值"])
-    disc = min(val, amount) if c["類型"] == "折抵金額" else round(amount * (1 - val / 100))
-    res.update(ok=True, discount=round(disc), msg=f"已套用 {code}（{describe_coupon(c)}）")
+    items = items if items is not None else [{"sku": "", "price": amount, "qty": 1, "cat": ""}]
+    disc, why = calc_coupon_discount(c, items, amount)
+    if why:
+        res["msg"] = why
+        return res
+    res.update(ok=True, discount=disc, msg=f"已套用 {code}（{describe_coupon(c)}）")
     return res
 
 
@@ -515,8 +608,11 @@ def validate_coupon_row(r) -> str:
         return f"「{code}」類型必須是 {'/'.join(COUPON_TYPES)}"
     try:
         val, mn, lim = float(r.get("優惠值", 0)), float(r.get("最低消費", 0)), float(r.get("使用上限", 0))
+        n = float(r.get("購買件數", 0) or 0)
     except (TypeError, ValueError):
-        return f"「{code}」優惠值、最低消費、使用上限必須是數字"
+        return f"「{code}」優惠值、最低消費、使用上限、購買件數必須是數字"
+    if r["類型"] == "買N送M" and (n < 1 or n != int(n) or val != int(val)):
+        return f"「{code}」買N送M 的「購買件數」和「送幾件」都必須是 1 以上的整數"
     if val <= 0:
         return f"「{code}」優惠值要大於 0"
     if r["類型"] == "打折" and not (1 <= val <= 99):
@@ -627,6 +723,56 @@ def member_order_stats(orders_df: pd.DataFrame | None = None) -> pd.DataFrame:
     return valid.groupby("會員帳號").agg(訂單數=("訂單編號", "count"), 累計消費=("訂單金額", "sum"))
 
 
+
+# ====================================================================
+# 6.5 商品照片（存放在 ImgBB 圖床，試算表只記網址）
+# ====================================================================
+def get_photos(row_or_value) -> list[str]:
+    v = row_or_value.get("商品照片", "") if hasattr(row_or_value, "get") else row_or_value
+    return [u.strip() for u in str(v).split("|") if u.strip().startswith("http")][:MAX_PHOTOS]
+
+
+def set_photos(sku: str, urls: list[str]) -> None:
+    inv = load_inventory(fresh=True)
+    mask = inv["商品代號"] == str(sku)
+    if not mask.any():
+        raise ValueError(f"找不到商品 {sku}")
+    inv.loc[mask, "商品照片"] = PHOTO_SEP.join(urls[:MAX_PHOTOS])
+    save_inventory(inv)
+
+
+def _shrink_image(data: bytes, max_side: int = 1200) -> bytes:
+    """壓縮成最長邊 1200px 的 JPG，上傳更快、前台載入也更快。"""
+    from PIL import Image, ImageOps
+    import io
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    if img.mode not in ("RGB", "L"):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        bg.paste(img, mask=img.convert("RGBA").split()[-1])
+        img = bg
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=85, optimize=True)
+    return out.getvalue()
+
+
+def upload_photo(data: bytes, name: str = "") -> str:
+    """上傳到 ImgBB，回傳圖片網址。需要在 secrets 設定 imgbb_key。"""
+    import base64
+    import requests
+    key = get_secret("imgbb_key")
+    if not key:
+        raise RuntimeError("尚未設定 imgbb_key，請在 .streamlit/secrets.toml 加上 imgbb_key = \"...\"")
+    payload = {"image": base64.b64encode(_shrink_image(data)).decode()}
+    if name:
+        payload["name"] = re.sub(r"[^A-Za-z0-9_\-]", "_", name)[:60]
+    r = requests.post("https://api.imgbb.com/1/upload", params={"key": key}, data=payload, timeout=60)
+    js = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if r.status_code != 200 or not js.get("success"):
+        msg = (js.get("error") or {}).get("message") if isinstance(js.get("error"), dict) else js.get("error")
+        raise RuntimeError(f"上傳失敗（{r.status_code}）：{msg or r.text[:200]}")
+    return js["data"]["url"]
+
 # ====================================================================
 # 7. 購物車 & 下單
 # ====================================================================
@@ -648,7 +794,7 @@ def price_cart(items: list[dict], coupon_code: str = "", member_id: str = "", or
     subtotal = sum(i["price"] * i["qty"] for i in items)
     promo_name, promo_disc = best_promotion(items)
     after_promo = subtotal - promo_disc
-    coupon = validate_coupon(coupon_code, after_promo, member_id, orders_df) if coupon_code else None
+    coupon = validate_coupon(coupon_code, after_promo, member_id, orders_df, items) if coupon_code else None
     coupon_disc = coupon["discount"] if coupon and coupon["ok"] else 0
     return {"subtotal": subtotal, "promo_name": promo_name, "promo_disc": promo_disc,
             "coupon": coupon, "coupon_disc": coupon_disc, "total": max(0, after_promo - coupon_disc)}

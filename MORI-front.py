@@ -40,7 +40,7 @@ with st.sidebar:
     if ss.member:
         st.success(f"歡迎回來，{ss.member['姓名']}！")
         st.caption(f"會員等級：{ss.member['會員等級']}")
-        if st.button("登出", width="stretch"):
+        if st.button("登出", **ms.WIDE):
             ss.member = None
             ss.coupon_code = ""
             st.rerun()
@@ -50,7 +50,7 @@ with st.sidebar:
             with st.form("login_form"):
                 ident = st.text_input("手機號碼或 Email")
                 pw = st.text_input("密碼", type="password")
-                if st.form_submit_button("登入", width="stretch"):
+                if st.form_submit_button("登入", **ms.WIDE):
                     ok, res = ms.login_member(ident, pw)
                     if ok:
                         ss.member = res
@@ -69,7 +69,7 @@ with st.sidebar:
                 r_bday = st.date_input("生日（選填）", value=None, min_value=date(1940, 1, 1), max_value=date.today())
                 r_addr = st.text_input("常用收件地址或超商門市（選填）")
                 r_agree = st.checkbox("我同意 MORI 保存我的資料以處理訂單與會員服務")
-                if st.form_submit_button("註冊會員", width="stretch"):
+                if st.form_submit_button("註冊會員", **ms.WIDE):
                     if r_pw != r_pw2:
                         st.error("兩次輸入的密碼不一樣")
                     elif not r_agree:
@@ -108,22 +108,47 @@ with tab_shop:
 
         if view_df.empty:
             st.info("目前此分類或搜尋條件下沒有商品。")
-        for _, row in view_df.iterrows():
-            sku, name, cat = row["商品代號"], row["商品名稱"], row["類別"]
-            price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
-            c1, c2, c3, c4 = st.columns([3, 1.5, 1.5, 2])
-            stock_txt = f"現貨 **{avail}** 件" if avail > 0 else "🚫 已售完"
-            c1.markdown(f"**{name}** (`{sku}`)  \n類別：{cat}｜{stock_txt}")
-            c2.markdown(f"**NT$ {ms.money(price)}**")
-            add_qty = c3.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"qty_{sku}", label_visibility="collapsed")
-            if c4.button("加入購物車", key=f"add_{sku}", disabled=(avail <= 0)):
-                in_cart = ss.cart.get(sku, 0)
-                if in_cart + add_qty > avail:
-                    st.warning(f"{name} 庫存只剩 {avail} 件（購物車已有 {in_cart} 件）")
-                else:
-                    ss.cart[sku] = in_cart + add_qty
-                    st.toast(f"已加入 {name} x {add_qty}")
-                    st.rerun()
+        def card_box():
+            try:
+                return st.container(border=True)
+            except TypeError:   # 舊版 Streamlit 沒有 border 參數
+                return st.container()
+
+        def img_html(url, extra=""):
+            return (f"<img src='{html.escape(url, quote=True)}' loading='lazy' "
+                    f"style='width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;{extra}'>")
+
+        rows = list(view_df.iterrows())
+        for start_i in range(0, len(rows), 3):   # 每列 3 張商品卡
+            grid = st.columns(3)
+            for col, (_, row) in zip(grid, rows[start_i:start_i + 3]):
+                sku, name, cat = row["商品代號"], row["商品名稱"], row["類別"]
+                price, avail = float(row["售價"]), int(row[ms.FRONT_SHIP_LOC])
+                photos = ms.get_photos(row)
+                with col, card_box():
+                    if photos:
+                        st.markdown(img_html(photos[0]), unsafe_allow_html=True)
+                    else:
+                        st.markdown("<div style='width:100%;aspect-ratio:1/1;border-radius:10px;background:#F3E9DC;"
+                                    "display:flex;align-items:center;justify-content:center;font-size:48px'>💍</div>",
+                                    unsafe_allow_html=True)
+                    if len(photos) > 1:
+                        with st.expander(f"📷 看全部 {len(photos)} 張照片"):
+                            for u in photos:
+                                st.markdown(img_html(u, "margin-bottom:8px"), unsafe_allow_html=True)
+                    stock_txt = f"現貨 {avail} 件" if avail > 0 else "🚫 已售完"
+                    st.markdown(f"**{html.escape(name)}**  \n<span style='color:#888;font-size:0.85em'>{html.escape(sku)}｜{html.escape(cat)}｜{stock_txt}</span>",
+                                unsafe_allow_html=True)
+                    st.markdown(f"### NT$ {ms.money(price)}")
+                    add_qty = st.number_input("數量", min_value=1, max_value=max(1, avail), value=1, key=f"qty_{sku}")
+                    if st.button("🛒 加入購物車", key=f"add_{sku}", disabled=(avail <= 0), **ms.WIDE):
+                        in_cart = ss.cart.get(sku, 0)
+                        if in_cart + add_qty > avail:
+                            st.warning(f"庫存只剩 {avail} 件（購物車已有 {in_cart} 件）")
+                        else:
+                            ss.cart[sku] = in_cart + add_qty
+                            st.toast(f"已加入 {name} x {add_qty}")
+                            st.rerun()
 
     with col_cart:
         st.subheader("🛒 購物車")
@@ -155,7 +180,7 @@ with tab_shop:
             # ---- 折扣碼（功能 4） ----
             k1, k2 = st.columns([3, 1.3])
             code_in = k1.text_input("折扣碼", placeholder="輸入折扣碼", label_visibility="collapsed", key="coupon_input")
-            if k2.button("套用", width="stretch"):
+            if k2.button("套用", **ms.WIDE):
                 ss.coupon_code = code_in.strip().upper()
                 st.rerun()
             if ss.coupon_code:
@@ -181,7 +206,7 @@ with tab_shop:
                 logistics_method = st.selectbox("物流方式", ["7-11 交貨便 / 賣貨便（預留物流 API）", "全家店到店", "宅配到府"])
                 address_info = st.text_input("收件地址或超商門市名稱 *", value=m.get("預設收件資訊", ""))
                 save_addr = st.checkbox("存成我的常用收件資訊", value=False) if ss.member else False
-                submitted = st.form_submit_button(f"送出訂單（NT$ {ms.money(price['total'])}）", width="stretch")
+                submitted = st.form_submit_button(f"送出訂單（NT$ {ms.money(price['total'])}）", **ms.WIDE)
 
                 if submitted:
                     if not cust_name.strip() or not cust_phone.strip() or not address_info.strip():
@@ -220,7 +245,7 @@ with tab_me:
             st.caption("還沒有訂單喔，快去逛逛吧！")
         else:
             st.dataframe(mine[["訂單編號", "下單時間", "商品明細", "行銷折抵", "折扣碼折抵", "訂單金額", "物流方式", "訂單狀態"]],
-                         hide_index=True, width="stretch")
+                         hide_index=True, **ms.WIDE)
 
         a, b = st.columns(2)
         with a:
